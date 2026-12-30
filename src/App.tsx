@@ -8,10 +8,12 @@ import {
   Gamepad2,
   Target,
   Clock3,
+  Medal,
 } from "lucide-react";
 import { supabase } from "./supabase";
 import "./index.css";
 import Admin from "./Admin";
+
 // ==========================================
 // TYPES
 // ==========================================
@@ -43,12 +45,26 @@ type Match = {
   team2Kills: number;
   team1Rounds: number;
   team2Rounds: number;
+
+  team1Player1Kills: number;
+  team1Player2Kills: number;
+  team2Player1Kills: number;
+  team2Player2Kills: number;
 };
 
 type Standing = Team & {
   kills: number;
   roundPoints: number;
   total: number;
+};
+
+type MVPPlayer = {
+  name: string;
+  photo: string;
+  teamName: string;
+  teamNumber: number;
+  kills: number;
+  playerNumber: number;
 };
 
 // ==========================================
@@ -64,7 +80,7 @@ const dayInfo = [
   {
     label: "DAY 02",
     subtitle: "SURVIVAL STAGE",
-    description: "Four qualified teams fight for the playoffs.",
+    description: "Four qualified teams fight for three playoff spots.",
   },
   {
     label: "DAY 03",
@@ -79,7 +95,10 @@ const dayInfo = [
 
 const photoPath = (photo: string) => {
   if (!photo) return "";
-  return photo.startsWith("/") ? photo : `/playerspic/${photo}`;
+
+  return photo.startsWith("/")
+    ? photo
+    : `/playerspic/${photo}`;
 };
 
 // ==========================================
@@ -90,7 +109,7 @@ function App() {
   const [day, setDay] = useState(1);
 
   const [section, setSection] = useState<
-    "leaderboard" | "results"
+    "leaderboard" | "results" | "mvp"
   >("leaderboard");
 
   const [teams, setTeams] = useState<Team[]>([]);
@@ -103,7 +122,6 @@ function App() {
   // ==========================================
 
   useEffect(() => {
-    
     let active = true;
 
     const loadData = async () => {
@@ -140,8 +158,41 @@ function App() {
       ).map((item: any) => {
         const team1Kills = Number(item.team1_kills ?? 0);
         const team2Kills = Number(item.team2_kills ?? 0);
+
         const team1Rounds = Number(item.team1_rounds ?? 0);
         const team2Rounds = Number(item.team2_rounds ?? 0);
+
+        const team1Player1Kills = Number(
+          item.team1_player1_kills ?? 0
+        );
+
+        const team1Player2Kills = Number(
+          item.team1_player2_kills ?? 0
+        );
+
+        const team2Player1Kills = Number(
+          item.team2_player1_kills ?? 0
+        );
+
+        const team2Player2Kills = Number(
+          item.team2_player2_kills ?? 0
+        );
+
+        // Day 2 is Team Deathmatch.
+        // Its score is the combined player kills.
+        //
+        // Day 1 and Day 3 retain the original scoring:
+        // kills + round wins * 5.
+
+        const score1 =
+          Number(item.day) === 2
+            ? team1Kills
+            : team1Kills + team1Rounds * 5;
+
+        const score2 =
+          Number(item.day) === 2
+            ? team2Kills
+            : team2Kills + team2Rounds * 5;
 
         return {
           id: Number(item.match_number),
@@ -151,6 +202,7 @@ function App() {
             label:
               item.team1_label ??
               `TEAM ${String(item.team1_id ?? "").padStart(2, "0")}`,
+
             teamId: item.team1_id
               ? Number(item.team1_id)
               : undefined,
@@ -160,17 +212,19 @@ function App() {
             label:
               item.team2_label ??
               `TEAM ${String(item.team2_id ?? "").padStart(2, "0")}`,
+
             teamId: item.team2_id
               ? Number(item.team2_id)
               : undefined,
           },
 
-          score1: team1Kills + team1Rounds * 5,
-          score2: team2Kills + team2Rounds * 5,
+          score1,
+          score2,
 
-          status: item.status === "completed"
-            ? "completed"
-            : "upcoming",
+          status:
+            item.status === "completed"
+              ? "completed"
+              : "upcoming",
 
           stage: item.stage ?? "TOURNAMENT MATCH",
 
@@ -178,6 +232,11 @@ function App() {
           team2Kills,
           team1Rounds,
           team2Rounds,
+
+          team1Player1Kills,
+          team1Player2Kills,
+          team2Player1Kills,
+          team2Player2Kills,
         };
       });
 
@@ -190,6 +249,7 @@ function App() {
     loadData();
 
     // Automatically refresh when database records change.
+
     const channel = supabase
       .channel("tournament-live-updates")
       .on(
@@ -217,51 +277,75 @@ function App() {
       supabase.removeChannel(channel);
     };
   }, []);
+
+  // ==========================================
   // ADMIN PAGE
-if (window.location.pathname === "/admin") {
+  // ==========================================
+
+  if (window.location.pathname === "/admin") {
     return <Admin />;
   }
 
   // ==========================================
-  // CALCULATE LEADERBOARD
+  // CALCULATE TEAM LEADERBOARD
   // ==========================================
 
-  const standings: Standing[] = teams
-    .map((item) => {
-      let kills = 0;
-      let roundPoints = 0;
 
-      matches
-        .filter(
-          (match) =>
-            match.day === day &&
-            match.status === "completed"
-        )
-        .forEach((match) => {
-          if (match.team1.teamId === item.id) {
-            kills += match.team1Kills;
-            roundPoints += match.team1Rounds * 5;
-          }
+const day2QualifiedTeamIds = new Set(
+  matches
+    .filter((match) => match.day === 2)
+    .flatMap((match) => [
+      match.team1.teamId,
+      match.team2.teamId,
+    ])
+    .filter((id): id is number => id !== undefined)
+);
 
-          if (match.team2.teamId === item.id) {
-            kills += match.team2Kills;
-            roundPoints += match.team2Rounds * 5;
-          }
-        });
+const standings: Standing[] = teams
+  .filter((team) =>
+    day === 2
+      ? day2QualifiedTeamIds.has(team.id)
+      : true
+  )
+  .map((item) => {
+    let kills = 0;
+    let roundPoints = 0;
 
-      return {
-        ...item,
-        kills,
-        roundPoints,
-        total: kills + roundPoints,
-      };
-    })
-    .sort(
-      (a, b) =>
-        b.total - a.total ||
-        b.roundPoints - a.roundPoints ||
-        b.kills - a.kills
-    );
+    matches
+      .filter(
+        (match) =>
+          match.day === day &&
+          match.status === "completed"
+      )
+      .forEach((match) => {
+        if (match.team1.teamId === item.id) {
+          kills += match.team1Kills;
+          roundPoints += match.team1Rounds * 5;
+        }
+
+        if (match.team2.teamId === item.id) {
+          kills += match.team2Kills;
+          roundPoints += match.team2Rounds * 5;
+        }
+      });
+
+    return {
+      ...item,
+      kills,
+      roundPoints,
+      total: kills + roundPoints,
+    };
+  })
+  .sort(
+    (a, b) =>
+      b.total - a.total ||
+      b.roundPoints - a.roundPoints ||
+      b.kills - a.kills
+  );
+
+  // ==========================================
+  // CURRENT DAY MATCHES
+  // ==========================================
 
   const currentMatches = matches.filter(
     (match) => match.day === day
@@ -269,6 +353,65 @@ if (window.location.pathname === "/admin") {
 
   const getTeam = (id?: number) =>
     teams.find((item) => item.id === id);
+
+  // ==========================================
+  // DAY 2 MVP LEADERBOARD
+  // ==========================================
+
+  const mvpPlayers: MVPPlayer[] = [];
+
+teams
+  .filter((team) => day2QualifiedTeamIds.has(team.id))
+  .forEach((team) => {
+    let player1Kills = 0;
+    let player2Kills = 0;
+
+    matches
+      .filter(
+        (match) =>
+          match.day === 2 &&
+          match.status === "completed"
+      )
+      .forEach((match) => {
+        if (match.team1.teamId === team.id) {
+          player1Kills += match.team1Player1Kills;
+          player2Kills += match.team1Player2Kills;
+        }
+
+        if (match.team2.teamId === team.id) {
+          player1Kills += match.team2Player1Kills;
+          player2Kills += match.team2Player2Kills;
+        }
+      });
+
+    mvpPlayers.push({
+      name: team.player1_name,
+      photo: team.player1_photo,
+      teamName: `TEAM ${String(team.team_number).padStart(2, "0")}`,
+      teamNumber: team.team_number,
+      kills: player1Kills,
+      playerNumber: 1,
+    });
+
+    mvpPlayers.push({
+      name: team.player2_name,
+      photo: team.player2_photo,
+      teamName: `TEAM ${String(team.team_number).padStart(2, "0")}`,
+      teamNumber: team.team_number,
+      kills: player2Kills,
+      playerNumber: 2,
+    });
+  });
+
+  // Highest kills first.
+  // Team number and player number are used as tie-breakers.
+
+  mvpPlayers.sort(
+    (a, b) =>
+      b.kills - a.kills ||
+      a.teamNumber - b.teamNumber ||
+      a.playerNumber - b.playerNumber
+  );
 
   // ==========================================
   // PLAYER PHOTOS
@@ -344,6 +487,7 @@ if (window.location.pathname === "/admin") {
       <div className="app-shell">
         <div className="ambient ambient-one" />
         <div className="ambient ambient-two" />
+
         <div className="main-container">
           <div className="content-panel">
             <h2>CONNECTING TO TOURNAMENT DATABASE...</h2>
@@ -359,7 +503,9 @@ if (window.location.pathname === "/admin") {
         <div className="main-container">
           <div className="content-panel">
             <h2>DATABASE CONNECTION ERROR</h2>
+
             <p>{error}</p>
+
             <button onClick={() => window.location.reload()}>
               TRY AGAIN
             </button>
@@ -478,9 +624,12 @@ if (window.location.pathname === "/admin") {
           </div>
         </section>
 
-        {/* LEADERBOARD / RESULTS */}
+        {/* LEADERBOARD / RESULTS / MVP */}
 
         <section className="competition-section">
+
+          {/* CONTENT TABS */}
+
           <div className="content-tabs">
             <button
               className={
@@ -505,11 +654,25 @@ if (window.location.pathname === "/admin") {
               <Swords size={17} />
               MATCH RESULTS
             </button>
+
+            <button
+              className={
+                section === "mvp"
+                  ? "tab active"
+                  : "tab"
+              }
+              onClick={() => setSection("mvp")}
+            >
+              <Medal size={17} />
+              MVP
+            </button>
           </div>
 
-          {/* LEADERBOARD */}
+          {/* ======================================
+              TEAM LEADERBOARD
+          ====================================== */}
 
-          {section === "leaderboard" ? (
+          {section === "leaderboard" && (
             <div
               className="content-panel"
               key={`${day}-leaderboard`}
@@ -594,21 +757,40 @@ if (window.location.pathname === "/admin") {
               </div>
 
               <div className="scoring-note">
-                <div>
-                  <Target size={16} />
-                  1 KILL = 1 POINT
-                </div>
+                {day === 2 ? (
+                  <>
+                    <div>
+                      <Target size={16} />
+                      TEAM POINTS = COMBINED PLAYER KILLS
+                    </div>
 
-                <div>
-                  <Trophy size={16} />
-                  ROUND WIN = 5 POINTS
-                </div>
+                    <div>
+                      <Trophy size={16} />
+                      FIRST TEAM TO 40 WINS
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div>
+                      <Target size={16} />
+                      1 KILL = 1 POINT
+                    </div>
+
+                    <div>
+                      <Trophy size={16} />
+                      ROUND WIN = 5 POINTS
+                    </div>
+                  </>
+                )}
               </div>
             </div>
-          ) : (
+          )}
 
-            /* MATCH RESULTS */
+          {/* ======================================
+              MATCH RESULTS
+          ====================================== */}
 
+          {section === "results" && (
             <div
               className="content-panel"
               key={`${day}-results`}
@@ -631,7 +813,8 @@ if (window.location.pathname === "/admin") {
 
               <div className="matches-list">
                 {currentMatches.map((match) => {
-                  const isFinal = match.stage === "GRAND FINAL";
+                  const isFinal =
+                    match.stage === "GRAND FINAL";
 
                   return (
                     <div
@@ -642,7 +825,8 @@ if (window.location.pathname === "/admin") {
                     >
                       <div className="match-meta">
                         <span>
-                          MATCH {String(match.id).padStart(2, "0")}
+                          MATCH{" "}
+                          {String(match.id).padStart(2, "0")}
                           {" · "}
                           {match.stage}
                         </span>
@@ -663,7 +847,9 @@ if (window.location.pathname === "/admin") {
                           {match.status === "completed" ? (
                             <>
                               <strong>{match.score1}</strong>
+
                               <span>:</span>
+
                               <strong>{match.score2}</strong>
                             </>
                           ) : (
@@ -691,8 +877,192 @@ if (window.location.pathname === "/admin") {
 
               <div className="match-footer-note">
                 <Clock3 size={15} />
+
                 PENDING MATCHES WILL BE UPDATED AFTER RESULTS
                 ARE ANNOUNCED.
+              </div>
+            </div>
+          )}
+
+          {/* ======================================
+              MVP LEADERBOARD
+          ====================================== */}
+
+          {section === "mvp" && (
+            <div
+              className="content-panel"
+              key="day-2-mvp"
+            >
+              <div className="panel-header">
+                <div>
+                  <div className="eyebrow">
+                    DAY 02 · INDIVIDUAL PERFORMANCE
+                  </div>
+
+                  <h2>
+                    MVP <span>LEADERBOARD</span>
+                  </h2>
+
+                  <p>
+                    The players with the most eliminations.
+                  </p>
+                </div>
+
+                <div className="panel-icon">
+                  <Medal size={26} />
+                </div>
+              </div>
+
+              <div
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "12px",
+                  marginTop: "24px",
+                }}
+              >
+                {mvpPlayers.map((player, index) => (
+                  <div
+                    key={`${player.teamNumber}-${player.playerNumber}`}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "14px",
+                      padding: "14px 16px",
+                      borderRadius: "12px",
+                      background:
+                        index === 0
+                          ? "rgba(255, 193, 7, 0.10)"
+                          : "rgba(255, 255, 255, 0.035)",
+                      border:
+                        index === 0
+                          ? "1px solid rgba(255, 193, 7, 0.35)"
+                          : "1px solid rgba(255, 255, 255, 0.07)",
+                    }}
+                  >
+                    {/* RANK */}
+
+                    <div
+                      style={{
+                        width: "30px",
+                        minWidth: "30px",
+                        textAlign: "center",
+                        fontWeight: 800,
+                        fontSize: "15px",
+                      }}
+                    >
+                      {index === 0 ? (
+                        <Trophy
+                          size={21}
+                          color="#f5c542"
+                        />
+                      ) : (
+                        String(index + 1).padStart(2, "0")
+                      )}
+                    </div>
+
+                    {/* PLAYER PHOTO */}
+
+                    <img
+                      src={photoPath(player.photo)}
+                      alt={player.name}
+                      style={{
+                        width: "54px",
+                        height: "54px",
+                        minWidth: "54px",
+                        borderRadius: "50%",
+                        objectFit: "cover",
+                        border:
+                          index === 0
+                            ? "2px solid #f5c542"
+                            : "2px solid rgba(255,255,255,0.15)",
+                      }}
+                    />
+
+                    {/* PLAYER INFORMATION */}
+
+                    <div
+                      style={{
+                        flex: 1,
+                        minWidth: 0,
+                      }}
+                    >
+                      <strong
+                        style={{
+                          display: "block",
+                          fontSize: "15px",
+                          fontWeight: 800,
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        {player.name}
+                      </strong>
+
+                      <span
+                        style={{
+                          display: "block",
+                          marginTop: "4px",
+                          fontSize: "11px",
+                          opacity: 0.65,
+                          letterSpacing: "0.5px",
+                        }}
+                      >
+                        {player.teamName}
+                      </span>
+                    </div>
+
+                    {/* KILLS */}
+
+                    <div
+                      style={{
+                        textAlign: "right",
+                        minWidth: "55px",
+                      }}
+                    >
+                      <strong
+                        style={{
+                          display: "block",
+                          fontSize: "23px",
+                          fontWeight: 900,
+                          color:
+                            index === 0
+                              ? "#f5c542"
+                              : "inherit",
+                        }}
+                      >
+                        {player.kills}
+                      </strong>
+
+                      <span
+                        style={{
+                          fontSize: "10px",
+                          letterSpacing: "1px",
+                          opacity: 0.65,
+                        }}
+                      >
+                        KILLS
+                      </span>
+                    </div>
+                  </div>
+                ))}
+
+                {mvpPlayers.length === 0 && (
+                  <p>No players found.</p>
+                )}
+              </div>
+
+              <div className="scoring-note">
+                <div>
+                  <Target size={16} />
+                  INDIVIDUAL KILLS
+                </div>
+
+                <div>
+                  <Medal size={16} />
+                  DAY 02 MVP RANKINGS
+                </div>
               </div>
             </div>
           )}
