@@ -192,15 +192,10 @@ export default function Admin() {
         return;
       }
 
-      if (team1Total > 40 || team2Total > 40) {
-        setError("A team's Deathmatch points cannot exceed 40.");
-        return;
-      }
-
-      if ((team1Total === 40) === (team2Total === 40)) {
-        setError("The winning team must reach exactly 40 points.");
-        return;
-      }
+    if (team1Total > 40 || team2Total > 40) {
+  setError("A team's Deathmatch points cannot exceed 40.");
+  return;
+}
 
       updateData = {
         team1_player1_kills: match.team1_player1_kills,
@@ -586,19 +581,15 @@ export default function Admin() {
 
         <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
           <p className="text-sm text-slate-400">
-            Winner:{" "}
-            <strong className="text-white">
-              {team1Total === 40
-                ? team1?.player1_name
-                  ? `TEAM ${String(team1.team_number).padStart(2, "0")}`
-                  : "Team 1"
-                : team2Total === 40
-                ? team2?.player1_name
-                  ? `TEAM ${String(team2.team_number).padStart(2, "0")}`
-                  : "Team 2"
-                : "Not decided"}
-            </strong>
-          </p>
+  Result:{" "}
+  <strong className="text-white">
+    {team1Total > team2Total
+      ? `TEAM ${String(team1?.team_number).padStart(2, "0")} WINS`
+      : team2Total > team1Total
+      ? `TEAM ${String(team2?.team_number).padStart(2, "0")} WINS`
+      : "DRAW"}
+  </strong>
+</p>
           <button
             onClick={() => saveResult(match)}
             disabled={
@@ -614,8 +605,7 @@ export default function Admin() {
           </button>
         </div>
         <p className="mt-3 text-xs text-slate-500">
-          Enter both players' kills. One team must reach exactly 40 to complete
-          the match.
+          Enter both players' kills. Maximum team points: 40. Higher score wins.
         </p>
       </div>
     );
@@ -975,7 +965,7 @@ export default function Admin() {
           </div>
           <p className="mt-4 text-xs text-slate-400">
             Deathmatch scoring: each team's points are the combined kills of
-            both players. First team to reach 40 wins.
+            both players. Each team can score up to 40 points. The higher score wins.
           </p>
         </section>
 
